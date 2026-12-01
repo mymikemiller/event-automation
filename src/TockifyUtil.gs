@@ -230,10 +230,56 @@ function test_tockifyUtil() {
     if (got !== c[1]) throw new Error('tockifyImageName_(' + c[0] + ') -> ' + got + ', want ' + c[1]);
   });
 
-  // tockifyCdnUrl_
-  if (tockifyCdnUrl_('abc-123') !== 'https://up.tockify.com/abc-123/') {
-    throw new Error('tockifyCdnUrl_ wrong');
-  }
+  // tockifyUploadSourceUrl_ — Tockify will not ticket a WebP, so a Meetup photo
+  // is fetched as the .jpeg original Meetup also serves. Anything else is left
+  // alone, including a Meetup URL that is not a highres photo.
+  var sourceCases = [
+    ['https://secure.meetupstatic.com/photos/event/7/e/4/3/highres_537212323.webp?w=1080',
+      'https://secure.meetupstatic.com/photos/event/7/e/4/3/highres_537212323.jpeg'],
+    ['https://secure.meetupstatic.com/photos/event/8/0/1/1/highres_534572785.png',
+      'https://secure.meetupstatic.com/photos/event/8/0/1/1/highres_534572785.jpeg'],
+    ['https://secure.meetupstatic.com/photos/event/8/0/1/1/600_534572785.webp',
+      'https://secure.meetupstatic.com/photos/event/8/0/1/1/600_534572785.webp'],
+    ['https://scontent.test/img.webp?oh=1&oe=2', 'https://scontent.test/img.webp?oh=1&oe=2'],
+    ['https://example.com/flyer.png', 'https://example.com/flyer.png']
+  ];
+  sourceCases.forEach(function (c) {
+    var got = tockifyUploadSourceUrl_(c[0]);
+    if (got !== c[1]) throw new Error('tockifyUploadSourceUrl_(' + c[0] + ') -> ' + got + ', want ' + c[1]);
+  });
+
+  // tockifyUploadContentType_ — only the two types /api/upload/ticket accepts
+  // come back, spelled the way it accepts them. It refuses image/jpg with a
+  // bare 403, so that alias has to be folded here rather than sent.
+  var typeCases = [
+    ['image/jpeg', 'image/jpeg'],
+    ['image/JPEG; charset=binary', 'image/jpeg'],
+    ['image/jpg', 'image/jpeg'],
+    ['image/png', 'image/png'],
+    ['image/webp', null],
+    ['image/gif', null],
+    ['', null],
+    [null, null]
+  ];
+  typeCases.forEach(function (c) {
+    var got = tockifyUploadContentType_(c[0]);
+    if (got !== c[1]) throw new Error('tockifyUploadContentType_(' + c[0] + ') -> ' + got + ', want ' + c[1]);
+  });
+
+  // tockifyMultipartParts_ — the S3 presigned POST. Every policy field goes
+  // before the file, and the file part is last: S3 ignores anything after it,
+  // so a field that lands there fails the policy check.
+  var mp = tockifyMultipartParts_(
+    { key: 'tmp/img/abc.jpg', 'Content-Type': 'image/jpeg', policy: 'P' },
+    'pic "1".jpg', 'image/jpeg', 'BOUND');
+  var wantHead =
+    '--BOUND\r\nContent-Disposition: form-data; name="key"\r\n\r\ntmp/img/abc.jpg\r\n' +
+    '--BOUND\r\nContent-Disposition: form-data; name="Content-Type"\r\n\r\nimage/jpeg\r\n' +
+    '--BOUND\r\nContent-Disposition: form-data; name="policy"\r\n\r\nP\r\n' +
+    '--BOUND\r\nContent-Disposition: form-data; name="file"; filename="pic %221%22.jpg"\r\n' +
+    'Content-Type: image/jpeg\r\n\r\n';
+  if (mp.head !== wantHead) throw new Error('tockifyMultipartParts_ head: ' + JSON.stringify(mp.head));
+  if (mp.tail !== '\r\n--BOUND--\r\n') throw new Error('tockifyMultipartParts_ tail: ' + JSON.stringify(mp.tail));
 
   // tockifyMatchEvent_ — must match on title AND start time
   var events = [
@@ -358,7 +404,6 @@ function test_tockifyUtil() {
 
 var TOCKIFY_CALID = '698678eaaea5aa1bccb5edcc';
 var TOCKIFY_CALNAME = 'austin.vegan.events';
-var UPLOADCARE_PUB_KEY = 'e14168cd40d42bd3b36c';
 var TOCKIFY_GIVE_UP_MS = 2 * 60 * 60 * 1000;
 var TOCKIFY_QUEUE_KEY = 'TOCKIFY_IMAGE_QUEUE';
 var AVA_MEETUP_SLUG = 'vegaustin';
@@ -553,13 +598,65 @@ function tockifyImageName_(url) {
 }
 
 /**
- * The up.tockify.com CDN URL for an Uploadcare uuid. This — not the uuid —
- * is what POST /api/imageset expects.
- * @param {string} uuid
+ * The URL to fetch when uploading an image to Tockify, which may differ from
+ * the one extracted for the event.
+ *
+ * Tockify's upload ticket accepts only JPEG and PNG (see
+ * tockifyUploadContentType_), and extractMeetupImage_ deliberately rewrites
+ * Meetup photos to WebP. Meetup serves the same highres photo as .jpeg, so ask
+ * for that instead of converting. The width cap is dropped because Meetup
+ * ignores it on the original anyway.
+ * @param {string} url
  * @returns {string}
  */
-function tockifyCdnUrl_(uuid) {
-  return 'https://up.tockify.com/' + uuid + '/';
+function tockifyUploadSourceUrl_(url) {
+  var m = String(url).match(
+    /^(https:\/\/secure\.meetupstatic\.com\/photos\/[^?#]*\/highres_\d+)\.(?:jpe?g|png|webp)(?:[?#].*)?$/i);
+  return m ? m[1] + '.jpeg' : url;
+}
+
+/**
+ * The content type to send POST /api/upload/ticket for an image, or null if
+ * Tockify will not take it as is.
+ *
+ * Probed on 2026-12-01: image/jpeg and image/png get a ticket; image/webp,
+ * image/gif, image/avif, image/heic, image/jpg and application/octet-stream
+ * all get a bare 403 with an empty body. Tockify's own uploader re-encodes in
+ * the browser before asking, which is why its UI takes formats its API refuses.
+ * @param {string} raw - a Content-Type header value
+ * @returns {string|null}
+ */
+function tockifyUploadContentType_(raw) {
+  var t = String(raw || '').split(';')[0].trim().toLowerCase();
+  if (t === 'image/jpg') t = 'image/jpeg';
+  return (t === 'image/jpeg' || t === 'image/png') ? t : null;
+}
+
+/**
+ * The text before and after the file bytes in a multipart/form-data body for
+ * the S3 presigned POST that an upload ticket describes.
+ *
+ * Built by hand because the order matters and UrlFetchApp's object payload
+ * does not promise one: S3 requires every policy field BEFORE the file and
+ * ignores anything after it.
+ * @param {Object<string,string>} fields - ticket.fields, sent verbatim
+ * @param {string} filename
+ * @param {string} contentType
+ * @param {string} boundary
+ * @returns {{head: string, tail: string}}
+ */
+function tockifyMultipartParts_(fields, filename, contentType, boundary) {
+  var head = '';
+  Object.keys(fields).forEach(function (k) {
+    head += '--' + boundary + '\r\n' +
+      'Content-Disposition: form-data; name="' + k + '"\r\n\r\n' +
+      fields[k] + '\r\n';
+  });
+  head += '--' + boundary + '\r\n' +
+    'Content-Disposition: form-data; name="file"; filename="' +
+    String(filename).replace(/"/g, '%22') + '"\r\n' +
+    'Content-Type: ' + contentType + '\r\n\r\n';
+  return { head: head, tail: '\r\n--' + boundary + '--\r\n' };
 }
 
 /**

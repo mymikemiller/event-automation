@@ -5,11 +5,19 @@ function test_tockifyLogin_live() {
   Logger.log('test_tockifyLogin_live: PASSED');
 }
 
+/**
+ * Uploads to Tockify storage without registering, so nothing reaches the image
+ * library. Needs TOCKIFY_EMAIL / TOCKIFY_PASSWORD. Uses a Meetup WebP URL on
+ * purpose: that is the shape that broke, and it must come out as a JPEG key.
+ */
 function test_tockifyUploadImage_live() {
-  var r = tockifyUploadImage_('https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png');
+  var login = tockifyLogin_(false);
+  if (login.error) throw new Error(login.error);
+  var r = tockifyUploadImage_(login.cookie,
+    'https://secure.meetupstatic.com/photos/event/7/e/4/3/highres_537212323.webp?w=1080');
   if (r.error) throw new Error(r.error);
-  if (!r.uuid) throw new Error('no uuid returned');
-  Logger.log('test_tockifyUploadImage_live: PASSED — uuid ' + r.uuid);
+  if (!/^tmp\/img\/[0-9a-f]+\.jpg$/.test(r.key)) throw new Error('unexpected key: ' + r.key);
+  Logger.log('test_tockifyUploadImage_live: PASSED — key ' + r.key);
 }
 
 /**
@@ -313,60 +321,119 @@ function tockifyFindEvent_(cookie, title, startMillis) {
 }
 
 /**
- * Uploads an image to Uploadcare from its source URL and returns the uuid.
- * The public key is publishable — it is exposed in Tockify's own client-side
- * JavaScript. Do not pass store=1: autostore is disabled on this key and the
- * request fails with "Autostore is disabled".
- * @param {string} imageUrl
- * @returns {{uuid: string}|{error: string}}
+ * Fetches the image to upload, as JPEG or PNG — the only types Tockify's upload
+ * ticket accepts (see tockifyUploadContentType_).
+ *
+ * Meetup photos are fetched as the .jpeg original (tockifyUploadSourceUrl_).
+ * Anything else that arrives in another format — a Facebook cover is usually
+ * WebP — gets one conversion attempt through Blob.getAs. Whether Apps Script
+ * can decode a given format is not documented, so the result is only trusted
+ * if it starts with the JPEG magic bytes; otherwise the error says what was
+ * refused, so the email names the format rather than a bare 403.
+ * @param {string} imageUrl - the URL extracted for the event
+ * @returns {{blob: Blob, contentType: string}|{error: string}}
  */
-function tockifyUploadImage_(imageUrl) {
-  var startUrl = 'https://upload.uploadcare.com/from_url/' +
-    '?pub_key=' + UPLOADCARE_PUB_KEY +
-    '&source_url=' + encodeURIComponent(imageUrl);
-
-  var res = UrlFetchApp.fetch(startUrl, { muteHttpExceptions: true });
+function tockifyFetchUploadable_(imageUrl) {
+  var url = tockifyUploadSourceUrl_(imageUrl);
+  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
   if (res.getResponseCode() !== 200) {
-    return { error: 'Uploadcare from_url returned HTTP ' + res.getResponseCode() };
+    return { error: 'fetching the image returned HTTP ' + res.getResponseCode() + ' for ' + url };
   }
+  var blob = res.getBlob();
+  var type = tockifyUploadContentType_(blob.getContentType());
+  if (type) return { blob: blob, contentType: type };
 
-  var started;
   try {
-    started = JSON.parse(res.getContentText());
-  } catch (e) {
-    return { error: 'Uploadcare from_url returned: ' + res.getContentText().substring(0, 120) };
-  }
-  if (!started.token) return { error: 'Uploadcare returned no token' };
+    var jpeg = blob.getAs('image/jpeg');
+    var b = jpeg.getBytes();
+    if (b.length > 2 && (b[0] & 0xFF) === 0xFF && (b[1] & 0xFF) === 0xD8) {
+      return { blob: jpeg, contentType: 'image/jpeg' };
+    }
+  } catch (e) { /* fall through to the error below */ }
+  return {
+    error: 'the image is ' + (blob.getContentType() || 'an unknown type') +
+      ', Tockify only accepts JPEG or PNG, and converting it to JPEG failed'
+  };
+}
 
-  var statusUrl = 'https://upload.uploadcare.com/from_url/status/?token=' + started.token;
-  for (var i = 0; i < 12; i++) {
-    var sres = UrlFetchApp.fetch(statusUrl, { muteHttpExceptions: true });
-    var st = JSON.parse(sres.getContentText());
-    if (st.status === 'success') return { uuid: st.uuid };
-    if (st.status === 'error') return { error: 'Uploadcare failed: ' + (st.error || 'unknown') };
-    Utilities.sleep(1000);
+/**
+ * Uploads an image to Tockify's own storage and returns its storage key.
+ *
+ * Tockify dropped Uploadcare in late November 2026 (its project was removed, so
+ * the old from_url call now returns 403 "Project ... is removed"). Its uploader
+ * now does, and so does this:
+ *   1. POST /api/upload/ticket {purpose, contentType, bytes, filename}
+ *      -> {url, fields, key, readUrl, expiresAt}: an S3 presigned POST.
+ *   2. multipart POST to `url` with every field, then the file. S3 answers 204.
+ *   3. the caller registers `key` with tockifyRegisterImage_.
+ * Observed in Tockify's own image dialog on 2026-12-01.
+ *
+ * `bytes` must be the exact size sent: the presigned policy is issued for it.
+ *
+ * @param {string} cookie
+ * @param {string} imageUrl
+ * @returns {{key: string}|{error: string}}
+ */
+function tockifyUploadImage_(cookie, imageUrl) {
+  var img = tockifyFetchUploadable_(imageUrl);
+  if (img.error) return img;
+
+  var bytes = img.blob.getBytes();
+  var filename = tockifyImageName_(imageUrl);
+  var tres = tockifyFetch_('/api/upload/ticket', cookie, {
+    method: 'post',
+    payload: { purpose: 'image', contentType: img.contentType, bytes: bytes.length, filename: filename }
+  });
+  if (tres.getResponseCode() !== 200) {
+    return { error: 'upload ticket returned HTTP ' + tres.getResponseCode() + ' for ' + img.contentType };
   }
-  return { error: 'Uploadcare upload timed out' };
+
+  var ticket;
+  try {
+    ticket = JSON.parse(tres.getContentText());
+  } catch (e) {
+    return { error: 'upload ticket returned non-JSON' };
+  }
+  if (!ticket || !ticket.url || !ticket.fields || !ticket.key) {
+    return { error: 'upload ticket response was not a ticket' };
+  }
+
+  var boundary = 'tkf' + Utilities.getUuid().replace(/-/g, '');
+  var parts = tockifyMultipartParts_(ticket.fields, filename, img.contentType, boundary);
+  var body = Utilities.newBlob(parts.head).getBytes()
+    .concat(bytes, Utilities.newBlob(parts.tail).getBytes());
+  var sres = UrlFetchApp.fetch(ticket.url, {
+    method: 'post',
+    contentType: 'multipart/form-data; boundary=' + boundary,
+    payload: Utilities.newBlob(body, 'multipart/form-data; boundary=' + boundary),
+    muteHttpExceptions: true
+  });
+  var code = sres.getResponseCode();
+  if (code < 200 || code >= 300) {
+    return { error: 'storage upload returned HTTP ' + code + ': ' + sres.getContentText().substring(0, 200) };
+  }
+  return { key: ticket.key };
 }
 
 /**
  * Registers an uploaded image in Tockify's image library and returns its id.
  *
  * Two things make this endpoint easy to get wrong:
- *   - the field is `url` (the up.tockify.com CDN URL), not the uuid. A wrong
- *     body shape returns 404 Not found, not a validation error.
+ *   - the field is `key`, the storage key from the upload ticket. Before
+ *     Tockify dropped Uploadcare it was `url`; a wrong body shape returns 404
+ *     Not found, not a validation error.
  *   - the response is `{}`, so the new id has to be read back from the list,
  *     which is ordered newest-first.
  *
  * @param {string} cookie
- * @param {string} uuid - from tockifyUploadImage_
+ * @param {string} key - from tockifyUploadImage_
  * @param {string} name - filename for the library entry
  * @returns {{imageSetId: string}|{error: string}}
  */
-function tockifyRegisterImage_(cookie, uuid, name) {
+function tockifyRegisterImage_(cookie, key, name) {
   var res = tockifyFetch_('/api/imageset', cookie, {
     method: 'post',
-    payload: { url: tockifyCdnUrl_(uuid), name: name, suffix: 'nosuffix' }
+    payload: { key: key, name: name, suffix: 'nosuffix' }
   });
   if (res.getResponseCode() !== 200) {
     return { error: 'imageset POST returned HTTP ' + res.getResponseCode() };

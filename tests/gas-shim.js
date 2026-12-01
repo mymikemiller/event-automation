@@ -44,7 +44,13 @@ const UrlFetchApp = {
 
     const parts = [];
     const payload = params.payload;
-    if (payload && typeof payload === 'object' && !Buffer.isBuffer(payload)) {
+    if (payload && (payload._buf || Array.isArray(payload))) {
+      // A blob or byte-array payload is the raw body, sent as is.
+      const f = path.join(os.tmpdir(), 'gasbody-' + process.pid + '-' + Date.now());
+      fs.writeFileSync(f, payload._buf || toBuffer(payload));
+      parts.push(f);
+      args.push('--data-binary', '@' + f);
+    } else if (payload && typeof payload === 'object' && !Buffer.isBuffer(payload)) {
       // An object payload is multipart in Apps Script; a blob value is a file part.
       for (const [k, v] of Object.entries(payload)) {
         if (v && v._buf) {
@@ -92,6 +98,7 @@ function toBuffer(bytes) {
 
 const Utilities = {
   base64Encode: (bytes) => toBuffer(bytes).toString('base64'),
+  getUuid: () => require('crypto').randomUUID(),
   newBlob: (bytes, contentType, name) =>
     makeBlob(toBuffer(bytes), contentType || 'application/octet-stream', name),
   formatDate(date, tz, fmt) {
