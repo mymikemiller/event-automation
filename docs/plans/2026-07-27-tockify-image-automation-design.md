@@ -146,6 +146,17 @@ Returns `{ events: [...] }`. Match on
 
 ### 2. Ingest the image into Uploadcare
 
+> **Superseded 2026-12-01.** Tockify dropped Uploadcare in late November 2026;
+> its project was removed, so `from_url` answers 403 `Project … is removed`.
+> Images now go through Tockify's own storage: `POST /api/upload/ticket`
+> `{purpose:"image", contentType, bytes, filename}` returns an S3 presigned POST
+> `{url, fields, key, readUrl, expiresAt}`. Upload the file there (fields first,
+> `file` last), then `POST /api/imageset` `{key, name, suffix}`. The ticket
+> accepts **only `image/jpeg` and `image/png`**, and anything else gets a bare 403,
+> so Meetup photos are fetched as their `.jpeg` original. See
+> `tockifyUploadImage_` in `src/TockifyService.gs`. The rest of this section
+> is historical.
+
 ```
 GET https://upload.uploadcare.com/from_url/?pub_key=<KEY>&source_url=<encoded>
     → { type: "token", token }

@@ -16,12 +16,12 @@
  *
  * The catch is needed because tockifyQueueSave_ runs AFTER the loop, so a throw
  * that escapes never rewrites the queue: the whole batch stays pending —
- * including jobs that already succeeded this run, which then re-upload to
- * Uploadcare and re-register an image set on the next tick — while job.tries
+ * including jobs that already succeeded this run, which then re-upload the
+ * image and re-register an image set on the next tick — while job.tries
  * never increments, tockifyShouldGiveUp_ is never consulted, and no email goes
  * out. UrlFetchApp.fetch throws on DNS/TLS/timeout (muteHttpExceptions
- * suppresses error STATUSES only) and tockifyUploadImage_ parses JSON unguarded
- * in its poll loop, so this is reachable. It wraps the per-job call rather than
+ * suppresses error STATUSES only), and the image upload alone makes three
+ * fetches, so this is reachable. It wraps the per-job call rather than
  * tockifyQueueSave_ deliberately: a bare finally around the save would drop the
  * throwing job with no email at all, which is worse.
  */
@@ -116,8 +116,9 @@ function processTockifyQueue_() {
  * a throw caught by the caller — so unprefixed they produce an email carrying
  * no stage lines, which under the first half alone reads as "every stage
  * worked" when in fact none of them ran. The throw path is the sharper of the
- * two: tockifyUploadImage_ parses JSON unguarded in its poll loop, so it is the
- * likeliest way this file fails in anger, and it silently drops a due tag.
+ * two: the image upload makes three fetches to three hosts, any of which can
+ * throw, so it is the likeliest way this file fails in anger, and it silently
+ * drops a due tag.
  *
  * There is deliberately no warning/error split any more. It never carried
  * behaviour — a warning and an error both emailed and both dequeued — so the
@@ -140,11 +141,11 @@ function tockifyApplyJob_(cookie, job) {
 
   if (job.imageUrl) {
     try {
-      var up = tockifyUploadImage_(job.imageUrl);
+      var up = tockifyUploadImage_(cookie, job.imageUrl);
       if (up.error) {
         problems.push('image: ' + up.error);
       } else {
-        var reg = tockifyRegisterImage_(cookie, up.uuid, tockifyImageName_(job.imageUrl));
+        var reg = tockifyRegisterImage_(cookie, up.key, tockifyImageName_(job.imageUrl));
         if (reg.error) problems.push('image: ' + reg.error);
         else changes.imageSetId = reg.imageSetId;
       }
@@ -153,7 +154,7 @@ function tockifyApplyJob_(cookie, job) {
       // this the two modes diverge on the same stage: an upload that returns
       // {error} leaves the tag applicable and still writes it, while an upload
       // that throws unwinds to the caller's net and loses the tag on a job that
-      // then dequeues. tockifyUploadImage_ parses its poll response unguarded,
+      // then dequeues. The upload makes three fetches, any of which can throw,
       // so a throw here is the likeliest real failure in this job.
       problems.push('image: ' + tockifyErrorText_(e));
     }
