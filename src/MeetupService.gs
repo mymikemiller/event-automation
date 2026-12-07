@@ -1,9 +1,22 @@
 // ---------------------------------------------------------------------------
-// Config. Adding a group is appending its slug — Meetup event IDs are globally
-// unique, not per-group, so nothing else here is per-group.
+// Config. The watched groups are MEETUP_PRIMARY_GROUP plus the list kept in the
+// MEETUP_EXTRA_GROUPS script property, which the "Manage event alerts" page
+// (Alerts.html) edits — so board members change it without touching code.
+// Meetup event IDs are globally unique, not per-group, so nothing else here is
+// per-group.
 // ---------------------------------------------------------------------------
 
-var MEETUP_GROUPS = ['vegaustin'];
+// Always watched and not removable from the page: it is the association's own
+// group, and TockifyUtil.gs tags its events separately.
+var MEETUP_PRIMARY_GROUP = 'vegaustin';
+
+// Used only until the page first saves the list.
+var MEETUP_DEFAULT_EXTRA_GROUPS = [
+  'austin-vegan-musicians-and-singers-meetup',
+  'austin-vegans-v2',
+  'vegan-adventure-club-austin-tx'
+];
+var MEETUP_EXTRA_GROUPS_KEY = 'MEETUP_EXTRA_GROUPS';
 var MEETUP_NOTIFY_EMAIL = 'mike.miller@atxveg.org';
 
 // The bookmarked web app URL, kept in step with deploy.sh. ScriptApp
@@ -574,4 +587,93 @@ function meetupWebAppLink_(eventUrl) {
   return eventUrl
     ? MEETUP_WEBAPP_URL + '?url=' + encodeURIComponent(eventUrl)
     : MEETUP_WEBAPP_URL;
+}
+
+// ---------------------------------------------------------------------------
+// Group list — pure helpers (the Properties-backed half is in MeetupJob.gs).
+// ---------------------------------------------------------------------------
+
+/**
+ * Turns what someone typed into the page into a group slug, or '' if it isn't
+ * one. Accepts the bare slug or any meetup.com URL inside the group, because
+ * the group page URL is what people will copy.
+ *
+ * @param {string} input - e.g. 'austin-vegans-v2' or
+ *   'https://www.meetup.com/austin-vegans-v2/events/123/'
+ * @returns {string} lowercased slug, or ''
+ */
+function meetupNormalizeSlug_(input) {
+  var s = String(input || '').trim().toLowerCase();
+  if (!s) return '';
+  var m = s.match(/^(?:https?:\/\/)?(?:[a-z]+\.)?meetup\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?([^\/?#\s]+)/);
+  if (m) s = m[1];
+  // Meetup's own non-group paths, which a pasted URL can start with.
+  if (['find', 'home', 'events', 'ls', 'login', 'apps', 'topics', 'cities'].indexOf(s) !== -1) return '';
+  return /^[a-z0-9][a-z0-9_-]{0,99}$/.test(s) ? s : '';
+}
+
+/**
+ * Cleans a stored list: normalized, de-duplicated, never the primary group.
+ * @param {*} list
+ * @returns {Array<string>}
+ */
+function meetupCleanExtraGroups_(list) {
+  var out = [];
+  if (!list || typeof list.length !== 'number') return out;
+  for (var i = 0; i < list.length; i++) {
+    var slug = meetupNormalizeSlug_(list[i]);
+    if (slug && slug !== MEETUP_PRIMARY_GROUP && out.indexOf(slug) === -1) out.push(slug);
+  }
+  return out;
+}
+
+/**
+ * Parses the MEETUP_EXTRA_GROUPS property. Unset means "never saved from the
+ * page", which falls back to the defaults; a saved empty list stays empty.
+ * @param {string|null} raw
+ * @returns {Array<string>}
+ */
+function meetupParseExtraGroups_(raw) {
+  if (raw === null || raw === undefined || raw === '') {
+    return MEETUP_DEFAULT_EXTRA_GROUPS.slice();
+  }
+  try { return meetupCleanExtraGroups_(JSON.parse(raw)); } catch (e) { return MEETUP_DEFAULT_EXTRA_GROUPS.slice(); }
+}
+
+function test_meetupNormalizeSlug() {
+  var cases = [
+    ['austin-vegans-v2', 'austin-vegans-v2'],
+    ['  Austin-Vegans-V2  ', 'austin-vegans-v2'],
+    ['https://www.meetup.com/austin-vegans-v2/', 'austin-vegans-v2'],
+    ['https://www.meetup.com/austin-vegans-v2', 'austin-vegans-v2'],
+    ['meetup.com/vegan-adventure-club-austin-tx/events/315806303/?x=1', 'vegan-adventure-club-austin-tx'],
+    ['https://www.meetup.com/es-ES/austin-vegans-v2/events/', 'austin-vegans-v2'],
+    ['https://meetup.com/austin-vegans-v2?foo=bar', 'austin-vegans-v2'],
+    ['https://www.meetup.com/find/?keywords=vegan', ''],
+    ['https://www.meetup.com/', ''],
+    ['https://example.com/austin-vegans-v2', ''],
+    ['has spaces', ''],
+    ['<script>', ''],
+    ['', ''],
+    [null, '']
+  ];
+  cases.forEach(function (c) {
+    var got = meetupNormalizeSlug_(c[0]);
+    if (got !== c[1]) throw new Error(JSON.stringify(c[0]) + ': expected ' + JSON.stringify(c[1]) + ', got ' + JSON.stringify(got));
+  });
+  Logger.log('test_meetupNormalizeSlug: PASSED');
+}
+
+function test_meetupParseExtraGroups() {
+  if (meetupParseExtraGroups_(null).join(',') !== MEETUP_DEFAULT_EXTRA_GROUPS.join(',')) {
+    throw new Error('unset property should give the defaults');
+  }
+  // A list emptied on purpose must not snap back to the defaults.
+  if (meetupParseExtraGroups_('[]').length !== 0) throw new Error('saved empty list must stay empty');
+  var cleaned = meetupParseExtraGroups_('["B-Group","b-group","vegaustin","bad slug","c"]');
+  if (cleaned.join(',') !== 'b-group,c') throw new Error('expected b-group,c, got ' + cleaned.join(','));
+  if (meetupParseExtraGroups_('not json').join(',') !== MEETUP_DEFAULT_EXTRA_GROUPS.join(',')) {
+    throw new Error('corrupt property should fall back to defaults');
+  }
+  Logger.log('test_meetupParseExtraGroups: PASSED');
 }

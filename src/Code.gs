@@ -16,8 +16,10 @@ function test_processEventUrl_badUrl() {
  */
 function doGet(e) {
   var webAppUrl = ScriptApp.getService().getUrl();
+  var page = e && e.parameter && e.parameter.page;
 
-  var t = HtmlService.createTemplateFromFile('Index');
+  // ?page=alerts is the "Manage event alerts" page (Alerts.html).
+  var t = HtmlService.createTemplateFromFile(page === 'alerts' ? 'Alerts' : 'Index');
   t.webAppUrl = webAppUrl;
   t.prefillUrl = safePrefillUrl_(e && e.parameter && e.parameter.url);
   // Apps Script serves this HTML inside a sandboxed iframe, so the viewport
@@ -25,7 +27,7 @@ function doGet(e) {
   // on the *outer* page, mobile browsers lay it out at a ~980px virtual width
   // and scale everything down. addMetaTag() is what reaches the outer page.
   return t.evaluate()
-    .setTitle('Event Automation')
+    .setTitle(page === 'alerts' ? 'Event Alerts' : 'Event Automation')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }

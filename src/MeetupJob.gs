@@ -1,5 +1,5 @@
 /**
- * Hourly watch on the Meetup groups in MEETUP_GROUPS. Emails MEETUP_NOTIFY_EMAIL
+ * Hourly watch on the watched Meetup groups (meetupWatchedGroups_). Emails MEETUP_NOTIFY_EMAIL
  * when a group has published an event that is not yet on the Google Calendar.
  *
  * Meetup has no usable "new event" notification, and events reach the calendar
@@ -10,6 +10,7 @@
 var MEETUP_NOTIFIED_KEY = 'MEETUP_NOTIFIED_IDS';
 var MEETUP_ERROR_STAMP_KEY = 'MEETUP_ERROR_LAST_SENT';
 var MEETUP_ERROR_THROTTLE_MS = 24 * 60 * 60 * 1000;
+var MEETUP_BASELINED_KEY = 'MEETUP_BASELINED_GROUPS';
 
 /**
  * Trigger entry point. Installed hourly by installMeetupTrigger().
@@ -41,11 +42,15 @@ function meetupRun_(dryRun) {
   var allEvents = [];
   var seenBySlug = {};
   var failedSlugs = [];
+  var groups = meetupWatchedGroups_();
+  var baselined = meetupBaselinedLoad_();
+  var notified = meetupNotifiedLoad_();
+  var newlyBaselined = [];
 
   // 1. Fetch every group. A group that fails is recorded, not fatal — another
   //    group's events should still be reported.
-  for (var i = 0; i < MEETUP_GROUPS.length; i++) {
-    var slug = MEETUP_GROUPS[i];
+  for (var i = 0; i < groups.length; i++) {
+    var slug = groups[i];
     var result = meetupFetchGroupEvents_(slug);
 
     if (result.error) {
@@ -56,6 +61,21 @@ function meetupRun_(dryRun) {
     }
 
     seenBySlug[slug] = {};
+
+    // A group seen for the first time (just added on the alerts page) has its
+    // current events recorded as already announced, not emailed: "new" means
+    // published after the group was added, not every event it already had.
+    if (baselined.indexOf(slug) === -1) {
+      for (var b = 0; b < result.events.length; b++) {
+        notified[result.events[b].id] = slug;
+        seenBySlug[slug][result.events[b].id] = true;
+      }
+      newlyBaselined.push(slug);
+      lines.push(slug + ': first check, ' + result.events.length +
+        ' existing event(s) recorded without emailing');
+      continue;
+    }
+
     for (var j = 0; j < result.events.length; j++) {
       var ev = result.events[j];
       ev.slug = slug;
@@ -63,6 +83,13 @@ function meetupRun_(dryRun) {
       seenBySlug[slug][ev.id] = true;
     }
     lines.push(slug + ': ' + result.events.length + ' upcoming event(s) in the feed');
+  }
+
+  // Saved before anything below can return early, so a baseline is never
+  // forgotten and re-taken as a burst of email.
+  if (!dryRun && newlyBaselined.length) {
+    meetupNotifiedSave_(notified);
+    meetupBaselinedAdd_(newlyBaselined);
   }
 
   if (!allEvents.length) {
@@ -85,7 +112,6 @@ function meetupRun_(dryRun) {
   lines.push('calendar: ' + calEntries.length + ' event(s) in range');
 
   // 3. Decide, and notify.
-  var notified = meetupNotifiedLoad_();
   var newCount = 0;
 
   for (var k = 0; k < allEvents.length; k++) {
@@ -255,4 +281,127 @@ function installMeetupTrigger() {
   }
   ScriptApp.newTrigger('checkMeetupForNewEvents').timeBased().everyHours(1).create();
   Logger.log('Meetup hourly trigger installed');
+}
+
+// ---------------------------------------------------------------------------
+// Watched-group list, backed by script properties.
+// ---------------------------------------------------------------------------
+
+/**
+ * Every group the hourly job checks: the primary group first, then the list
+ * managed on the alerts page.
+ * @returns {Array<string>}
+ */
+function meetupWatchedGroups_() {
+  return [MEETUP_PRIMARY_GROUP].concat(meetupExtraGroupsLoad_());
+}
+
+/** @returns {Array<string>} */
+function meetupExtraGroupsLoad_() {
+  return meetupParseExtraGroups_(
+    PropertiesService.getScriptProperties().getProperty(MEETUP_EXTRA_GROUPS_KEY)
+  );
+}
+
+/** @param {Array<string>} list */
+function meetupExtraGroupsSave_(list) {
+  PropertiesService.getScriptProperties()
+    .setProperty(MEETUP_EXTRA_GROUPS_KEY, JSON.stringify(meetupCleanExtraGroups_(list)));
+}
+
+/**
+ * Groups whose existing events have already been recorded (see meetupRun_).
+ * The primary group was watched before baselining existed, so it counts as
+ * done — otherwise the first run after deploy would swallow its newest event.
+ * @returns {Array<string>}
+ */
+function meetupBaselinedLoad_() {
+  var raw = PropertiesService.getScriptProperties().getProperty(MEETUP_BASELINED_KEY);
+  var list = [];
+  try { list = JSON.parse(raw || '[]') || []; } catch (e) { list = []; }
+  if (list.indexOf(MEETUP_PRIMARY_GROUP) === -1) list.push(MEETUP_PRIMARY_GROUP);
+  return list;
+}
+
+/**
+ * Adds slugs to the baselined set. Re-reads first rather than writing back a
+ * copy loaded at the start of the run, so a group removed on the page while the
+ * run was fetching is not put back.
+ * @param {Array<string>} slugs
+ */
+function meetupBaselinedAdd_(slugs) {
+  var list = meetupBaselinedLoad_();
+  slugs.forEach(function (s) { if (list.indexOf(s) === -1) list.push(s); });
+  PropertiesService.getScriptProperties().setProperty(MEETUP_BASELINED_KEY, JSON.stringify(list));
+}
+
+/** @param {string} slug */
+function meetupBaselinedRemove_(slug) {
+  var list = meetupBaselinedLoad_().filter(function (s) { return s !== slug; });
+  PropertiesService.getScriptProperties().setProperty(MEETUP_BASELINED_KEY, JSON.stringify(list));
+}
+
+// ---------------------------------------------------------------------------
+// Called by the alerts page (Alerts.html) through google.script.run.
+// ---------------------------------------------------------------------------
+
+/**
+ * @returns {{primary: string, groups: Array<string>}}
+ */
+function getMeetupAlertGroups() {
+  return { primary: MEETUP_PRIMARY_GROUP, groups: meetupExtraGroupsLoad_() };
+}
+
+/**
+ * Adds a group after confirming Meetup serves its event feed — a typo would
+ * otherwise sit in the list looking watched while the job emails a daily error.
+ * @param {string} input - slug or any meetup.com URL in the group
+ * @returns {{primary: string, groups: Array<string>, added: string}|{error: string}}
+ */
+function addMeetupAlertGroup(input) {
+  var slug = meetupNormalizeSlug_(input);
+  if (!slug) {
+    return { error: 'That doesn’t look like a Meetup group. Paste the group’s meetup.com link or its name from the link, e.g. austin-vegans-v2.' };
+  }
+  if (slug === MEETUP_PRIMARY_GROUP) return { error: slug + ' is always watched.' };
+
+  var feed = meetupFetchGroupEvents_(slug);
+  if (feed.error) {
+    return { error: 'Couldn’t read events for meetup.com/' + slug + ' — check the spelling. (' + feed.error + ')' };
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var groups = meetupExtraGroupsLoad_();
+    if (groups.indexOf(slug) !== -1) return { error: slug + ' is already watched.' };
+    groups.push(slug);
+    meetupExtraGroupsSave_(groups);
+    // Forget any earlier baseline so the next run takes a fresh one, rather
+    // than emailing everything published while the group was off the list.
+    meetupBaselinedRemove_(slug);
+    return { primary: MEETUP_PRIMARY_GROUP, groups: groups, added: slug };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * @param {string} slug
+ * @returns {{primary: string, groups: Array<string>}|{error: string}}
+ */
+function removeMeetupAlertGroup(slug) {
+  slug = meetupNormalizeSlug_(slug);
+  if (slug === MEETUP_PRIMARY_GROUP) return { error: slug + ' can’t be removed.' };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var groups = meetupExtraGroupsLoad_().filter(function (g) { return g !== slug; });
+    meetupExtraGroupsSave_(groups);
+    meetupBaselinedRemove_(slug);
+    return { primary: MEETUP_PRIMARY_GROUP, groups: groups };
+  } finally {
+    lock.releaseLock();
+  }
 }
