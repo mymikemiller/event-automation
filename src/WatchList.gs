@@ -3,12 +3,10 @@
  * alerts" page (Alerts.html, ?page=alerts) so board members can change it
  * without touching code.
  *
- * Platform-neutral on purpose. Each entry is {platform, id, name}; a platform
- * in WATCH_PLATFORMS knows how to recognise its links, and whether a monitor
- * has been built for it. Only monitored platforms can be added. Meetup is the
- * only one so far (MeetupJob.gs); Instagram and Facebook are recognised so the
- * page can say they are coming, and turning one on means writing its monitor,
- * a verify(), and flipping `monitored`.
+ * Meetup groups only. Facebook and Instagram were investigated on 2026-12-07
+ * and dropped: members-only Facebook group events and Instagram profile post
+ * lists are not served to a logged-out fetch. Entries are still stored as
+ * {platform, id, name}, so the saved list needs no migration if that changes.
  */
 
 var WATCH_GROUPS_KEY = 'WATCHED_GROUPS';
@@ -27,8 +25,8 @@ var WATCH_DEFAULT_GROUPS = [
 ];
 
 /**
- * Per platform: its label, whether a monitor exists, how to read an id out of a
- * pasted link, and how to build the canonical link back from the id.
+ * Per platform: its label, how to read an id out of a pasted link, and how to
+ * build the canonical link back from the id.
  *
  * parse(url) receives a parsed {host, path, query} with host lowercased and
  * leading "www." / "m." removed, and returns the id or '' when the link is on
@@ -37,7 +35,6 @@ var WATCH_DEFAULT_GROUPS = [
 var WATCH_PLATFORMS = {
   meetup: {
     label: 'Meetup',
-    monitored: true,
     hosts: ['meetup.com'],
     idPattern: /^[a-z0-9][a-z0-9_-]{0,99}$/,
     parse: function (u) {
@@ -49,44 +46,10 @@ var WATCH_PLATFORMS = {
       return reserved.indexOf(slug) === -1 ? slug : '';
     },
     url: function (id) { return 'https://www.meetup.com/' + id + '/'; }
-  },
-
-  instagram: {
-    label: 'Instagram',
-    monitored: false,
-    hosts: ['instagram.com', 'instagr.am'],
-    idPattern: /^[a-z0-9._]{1,30}$/,
-    parse: function (u) {
-      var handle = u.path.split('/').filter(Boolean)[0] || '';
-      var reserved = ['p', 'reel', 'reels', 'tv', 'explore', 'stories', 'accounts', 'direct', 'about', 'developer', 'legal'];
-      return reserved.indexOf(handle) === -1 ? handle : '';
-    },
-    url: function (id) { return 'https://www.instagram.com/' + id + '/'; }
-  },
-
-  facebook: {
-    label: 'Facebook',
-    monitored: false,
-    hosts: ['facebook.com', 'fb.com'],
-    // A page name, 'groups/<name-or-number>', or 'profile.php?id=<number>'.
-    idPattern: /^(groups\/[a-z0-9.]{1,100}|profile\.php\?id=\d{1,25}|[a-z0-9.-]{1,100})$/,
-    parse: function (u) {
-      var parts = u.path.split('/').filter(Boolean);
-      if (!parts.length) return '';
-      if (parts[0] === 'groups') return parts[1] ? 'groups/' + parts[1] : '';
-      if (parts[0] === 'profile.php') {
-        var m = u.query.match(/(?:^|&)id=(\d+)/);
-        return m ? 'profile.php?id=' + m[1] : '';
-      }
-      var reserved = ['events', 'share', 'watch', 'marketplace', 'photo', 'photo.php', 'story.php',
-        'permalink.php', 'reel', 'login', 'home.php', 'hashtag', 'search', 'gaming', 'pages', 'help', 'sharer'];
-      return reserved.indexOf(parts[0]) === -1 ? parts[0] : '';
-    },
-    url: function (id) { return 'https://www.facebook.com/' + id + (id.indexOf('?') === -1 ? '/' : ''); }
   }
 };
 
-var WATCH_PLATFORM_ORDER = ['meetup', 'instagram', 'facebook'];
+var WATCH_PLATFORM_ORDER = ['meetup'];
 
 // ---------------------------------------------------------------------------
 // Pure helpers
@@ -111,11 +74,14 @@ function watchFixedGroups_() {
  */
 function watchParseLink_(input) {
   var s = String(input || '').trim();
-  if (!s) return { error: 'Paste a link to the group first.' };
+  if (!s) return { error: 'Paste the group’s meetup.com link first.' };
+
+  // A bare group name, as it appears in the group's meetup.com link.
+  if (WATCH_PLATFORMS.meetup.idPattern.test(s.toLowerCase())) return { platform: 'meetup', id: s.toLowerCase() };
 
   var m = s.match(/^(?:https?:\/\/)?([^\/?#\s]+\.[a-z]{2,})(\/[^?#\s]*)?(?:\?([^#\s]*))?(?:#\S*)?$/i);
   if (!m) {
-    return { error: 'That isn’t a link. Paste the full address of the group’s page, e.g. https://www.meetup.com/your-group/' };
+    return { error: 'That doesn’t look like a Meetup group. Paste the group’s meetup.com link, e.g. https://www.meetup.com/your-group/' };
   }
   var host = m[1].toLowerCase().replace(/^(www|m|mobile|web)\./, '');
   var u = { host: host, path: (m[2] || '/').toLowerCase(), query: m[3] || '' };
@@ -131,18 +97,7 @@ function watchParseLink_(input) {
     return { platform: key, id: id };
   }
 
-  return { error: host + ' isn’t a site we can watch. ' + watchSupportSummary_() };
-}
-
-/** e.g. 'Groups on Meetup can be watched; Instagram and Facebook are coming.' */
-function watchSupportSummary_() {
-  var on = [], soon = [];
-  WATCH_PLATFORM_ORDER.forEach(function (k) {
-    (WATCH_PLATFORMS[k].monitored ? on : soon).push(WATCH_PLATFORMS[k].label);
-  });
-  var join = function (a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; };
-  return 'Groups on ' + join(on) + ' can be watched' +
-    (soon.length ? '; ' + join(soon) + ' ' + (soon.length > 1 ? 'are' : 'is') + ' coming.' : '.');
+  return { error: 'Only Meetup groups can be watched. Paste the group’s meetup.com link, e.g. https://www.meetup.com/your-group/' };
 }
 
 /**
@@ -221,13 +176,7 @@ function watchView_(g, fixed) {
 function watchPageModel_(groups) {
   var rows = watchFixedGroups_().map(function (g) { return watchView_(g, true); })
     .concat(groups.map(function (g) { return watchView_(g, false); }));
-  return {
-    groups: rows,
-    platforms: WATCH_PLATFORM_ORDER.map(function (k) {
-      return { key: k, label: WATCH_PLATFORMS[k].label, monitored: WATCH_PLATFORMS[k].monitored };
-    }),
-    support: watchSupportSummary_()
-  };
+  return { groups: rows };
 }
 
 // ---------------------------------------------------------------------------
@@ -261,7 +210,7 @@ function watchVerify_(g) {
     }
     return { name: feed.name || g.id };
   }
-  return { error: WATCH_PLATFORMS[g.platform].label + ' isn’t monitored yet.' };
+  return { error: 'Only Meetup groups can be watched.' };
 }
 
 /**
@@ -287,15 +236,6 @@ function getWatchedGroups() {
 function addWatchedGroup(link) {
   var parsed = watchParseLink_(link);
   if (parsed.error) return { error: parsed.error };
-
-  var platform = WATCH_PLATFORMS[parsed.platform];
-  if (!platform.monitored) {
-    return {
-      error: 'That link is on ' + platform.label + '. Watching ' + platform.label +
-        ' isn’t available yet — for now, ' + watchSupportSummary_().charAt(0).toLowerCase() +
-        watchSupportSummary_().slice(1)
-    };
-  }
 
   var key = watchKey_(parsed);
   var isFixed = watchFixedGroups_().some(function (f) { return watchKey_(f) === key; });
@@ -357,12 +297,7 @@ function test_watchParseLink() {
     ['https://www.meetup.com/vegan-adventure-club-austin-tx/events/315806303/?x=1', 'meetup', 'vegan-adventure-club-austin-tx'],
     ['https://www.meetup.com/es-ES/austin-vegans-v2/events/', 'meetup', 'austin-vegans-v2'],
     ['  https://meetup.com/austin-vegans-v2?foo=bar#top  ', 'meetup', 'austin-vegans-v2'],
-    ['https://www.instagram.com/atxveg/', 'instagram', 'atxveg'],
-    ['instagram.com/Some.Handle_1?igsh=abc', 'instagram', 'some.handle_1'],
-    ['https://www.facebook.com/groups/austinvegans/', 'facebook', 'groups/austinvegans'],
-    ['https://m.facebook.com/groups/123456789/permalink/42/', 'facebook', 'groups/123456789'],
-    ['https://www.facebook.com/AustinVeganAssociation', 'facebook', 'austinveganassociation'],
-    ['https://www.facebook.com/profile.php?id=100064', 'facebook', 'profile.php?id=100064']
+    ['Austin-Vegans-V2', 'meetup', 'austin-vegans-v2']
   ];
   ok.forEach(function (c) {
     var r = watchParseLink_(c[0]);
@@ -372,10 +307,10 @@ function test_watchParseLink() {
   });
 
   var bad = [
-    '', 'austin-vegans-v2', 'has spaces', '<script>',
+    '', 'has spaces', '<script>',
     'https://www.meetup.com/', 'https://www.meetup.com/find/?keywords=vegan',
-    'https://www.instagram.com/p/C123abc/', 'https://www.facebook.com/events/123456/',
-    'https://www.facebook.com/share/abc', 'https://example.com/austin-vegans-v2',
+    'https://www.instagram.com/atxveg/', 'https://www.facebook.com/groups/austinvegans/',
+    'https://example.com/austin-vegans-v2',
     'https://notmeetup.com/austin-vegans-v2'
   ];
   bad.forEach(function (input) {
@@ -406,9 +341,10 @@ function test_watchParseGroups() {
     { platform: 'meetup', id: 'vegaustin', name: 'fixed' },
     { platform: 'myspace', id: 'x', name: 'unknown platform' },
     { platform: 'meetup', id: 'bad slug', name: 'bad' },
-    { platform: 'facebook', id: 'groups/austinvegans', name: 'FB' }
+    { platform: 'facebook', id: 'groups/austinvegans', name: 'FB' },
+    { platform: 'meetup', id: 'c', name: 'C' }
   ]), null);
-  if (cleaned.map(watchKey_).join(',') !== 'meetup:b-group,facebook:groups/austinvegans' || cleaned[0].name !== 'B') {
+  if (cleaned.map(watchKey_).join(',') !== 'meetup:b-group,meetup:c' || cleaned[0].name !== 'B') {
     throw new Error('unexpected clean: ' + JSON.stringify(cleaned));
   }
 
@@ -425,12 +361,6 @@ function test_watchPageModel() {
   // No name yet: fall back to the id rather than a blank row.
   if (model.groups[1].name !== 'other-group' || model.groups[1].platformLabel !== 'Meetup') {
     throw new Error('unnamed row wrong: ' + JSON.stringify(model.groups[1]));
-  }
-  if (model.support !== 'Groups on Meetup can be watched; Instagram and Facebook are coming.') {
-    throw new Error('support text: ' + model.support);
-  }
-  if (watchView_({ platform: 'facebook', id: 'profile.php?id=5', name: 'x' }).url !== 'https://www.facebook.com/profile.php?id=5') {
-    throw new Error('facebook profile url');
   }
   Logger.log('test_watchPageModel: PASSED');
 }
