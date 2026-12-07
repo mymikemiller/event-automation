@@ -491,24 +491,17 @@ the calendar.
 
 The **Manage event alerts** link under the URL box opens `?page=alerts`
 (`src/Alerts.html`), where groups are added and removed without touching code.
-The page lists each group by its own name (Meetup's feed title), tagged with its
-platform; the name links to the group.
+The page lists each group by its own name (Meetup's feed title); the name links
+to the group.
 
-The list is platform-neutral (`src/WatchList.gs`). People paste a link to the
-group's page, and `WATCH_PLATFORMS` decides which platform it is on:
+The list lives in `src/WatchList.gs`. A group can be added by its meetup.com
+link or its bare name from that link, and is only saved once Meetup serves its
+event feed, so a typo can't sit in the list looking watched.
 
-| Platform  | Recognised | Monitored | Stored id example |
-|-----------|------------|-----------|-------------------|
-| Meetup    | yes        | yes       | `austin-vegans-v2` |
-| Instagram | yes        | not yet   | `atxveg` |
-| Facebook  | yes        | not yet   | `groups/austinvegans`, a page name, or `profile.php?id=…` |
-
-A link on a platform that isn't monitored yet is refused with a "coming soon"
-message rather than saved, and links to other sites are refused outright. A
-Meetup group is only saved once Meetup serves its event feed, so a typo can't
-sit in the list looking watched. To switch on a new platform: write its monitor,
-add its branch to `watchVerify_` (and `watchForget_` if it keeps per-group
-state), and set `monitored: true`. The page needs no change.
+Only Meetup is supported. Facebook groups and Instagram accounts were looked at
+and dropped: members-only Facebook group events, and an Instagram profile's
+list of posts, are not served to a logged-out fetch. Entries are still stored
+as `{platform, id, name}`, so the saved list needs no migration if that changes.
 
 - `vegaustin` (`MEETUP_PRIMARY_GROUP`) is always watched and can't be removed
   there. It is also the only group whose events get the Tockify

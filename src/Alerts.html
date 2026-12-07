@@ -62,20 +62,6 @@
     .group-list .rm.confirm { background: var(--red); color: #fff; border-color: var(--red); }
     .empty { color: var(--ink-soft); font-size: .95rem; padding: 10px 0; }
 
-    /* Platform tags. One class per platform the page knows, monitored or not,
-       so adding a monitor needs no CSS. */
-    .tag {
-      display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .03em;
-      border-radius: 4px; padding: 2px 6px; margin-right: 6px; vertical-align: 1px; white-space: nowrap;
-      background: var(--bg); color: var(--ink-soft); border: 1px solid var(--line);
-    }
-    .tag.meetup { background: #fdecef; color: #c7254e; border-color: #f6c2cf; }
-    .tag.instagram { background: #f8ebfa; color: #8a2b9e; border-color: #e7c4ee; }
-    .tag.facebook { background: #e7effd; color: #1b4fb5; border-color: #c3d4f6; }
-    .tag.soon { opacity: .75; }
-    .platforms { margin-top: 10px; font-size: .85rem; color: var(--ink-soft); }
-    .platforms .tag { margin: 4px 6px 0 0; }
-
     .status { padding: 12px 14px; border-radius: 8px; margin-top: 12px; font-size: .95rem; }
     .status.info { background: var(--blue-soft); color: var(--blue-dark); }
     .status.error { background: #fce8e6; color: var(--red); }
@@ -95,7 +81,7 @@
   <h1>Event Alerts</h1>
 
   <div class="card">
-    <div class="card-title">Watched groups</div>
+    <div class="card-title">Watched Meetup groups</div>
     <p class="intro">
       Every hour, each group below is checked for newly published events. When one
       isn&rsquo;t on the calendar yet, an email goes out with a link that opens Event
@@ -109,17 +95,16 @@
 
   <div class="card">
     <div class="card-title">Add a group</div>
-    <label for="slug-input">Link to the group&rsquo;s page</label>
+    <label for="slug-input">Meetup group link</label>
     <input type="url" id="slug-input" placeholder="https://www.meetup.com/your-group/" inputmode="url"
            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
            onkeydown="if (event.key === 'Enter') addGroup()">
     <button class="btn-primary" id="add-btn" onclick="addGroup()">Add Group</button>
     <div id="add-status"></div>
-    <div id="platforms" class="platforms"></div>
   </div>
 
   <script>
-    var model = { groups: [], platforms: [] };
+    var model = { groups: [] };
     var pendingRemove = null;
 
     function setStatus(id, type, msg) {
@@ -134,15 +119,9 @@
       });
     }
 
-    function tag(platform, label, soon) {
-      return '<span class="tag ' + escapeHtml(platform) + (soon ? ' soon' : '') + '">' +
-        escapeHtml(label) + (soon ? ' &middot; coming soon' : '') + '</span>';
-    }
-
     function groupRow(g) {
       var link = '<a href="' + escapeHtml(g.url) + '" target="_blank" rel="noopener">' + escapeHtml(g.name) + '</a>';
-      var note = '<span class="note">' + tag(g.platform, g.platformLabel, false) +
-        (g.fixed ? 'Always watched, and tagged in Tockify' : '') + '</span>';
+      var note = g.fixed ? '<span class="note">Always watched, and tagged in Tockify</span>' : '';
       var armed = pendingRemove === g.key;
       var btn = g.fixed
         ? ''
@@ -154,8 +133,6 @@
 
     function render() {
       document.getElementById('group-list').innerHTML = model.groups.map(groupRow).join('');
-      document.getElementById('platforms').innerHTML = 'Supported: ' +
-        model.platforms.map(function (p) { return tag(p.key, p.label, !p.monitored); }).join('');
     }
 
     function apply(result) {
@@ -182,7 +159,7 @@
     function addGroup() {
       var input = document.getElementById('slug-input');
       var value = input.value.trim();
-      if (!value) { setStatus('add-status', 'error', 'Paste a link to the group first.'); return; }
+      if (!value) { setStatus('add-status', 'error', 'Paste the group\u2019s meetup.com link first.'); return; }
 
       var btn = document.getElementById('add-btn');
       btn.disabled = true;
@@ -194,7 +171,7 @@
           input.value = '';
           apply(result);
           setStatus('add-status', 'success',
-            'Now watching ' + result.added.name + ' on ' + result.added.platformLabel +
+            'Now watching ' + result.added.name +
             '. Events it already has won\u2019t be emailed \u2014 only ones published from now on.');
         })
         .withFailureHandler(function (err) { btn.disabled = false; onFailure('add-status')(err); })
