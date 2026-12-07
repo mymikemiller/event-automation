@@ -439,7 +439,7 @@ var AVA_TOCKIFY_TAG = 'Austin-Vegan-Association';
  * Matches the first meetup.com/<slug>/events/<id> anywhere in the string; it
  * does not verify that segment is the URL's own authority.
  *
- * Deliberately NOT tied to MEETUP_GROUPS — that is the notifier's watch list
+ * Deliberately NOT tied to the alerts page's group list — that is the notifier's watch list
  * and may grow to include groups AVA does not host.
  *
  * @param {string} url

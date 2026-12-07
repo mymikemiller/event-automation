@@ -483,17 +483,31 @@ Run `installTockifyTrigger` once from the editor to install the trigger.
 
 Meetup has no usable "new event" notification, and events reach the calendar by
 hand through this web app — so a newly published event can sit unnoticed for
-days. An hourly job watches the groups listed in `MEETUP_GROUPS` and emails
+days. An hourly job watches a list of Meetup groups and emails
 `MEETUP_NOTIFY_EMAIL` when one of them has published an event that is not yet on
 the calendar.
 
-All three constants are at the top of `src/MeetupService.gs`. Adding a group is
-appending its slug — Meetup event IDs are globally unique rather than per-group,
-so nothing else is per-group:
+### Managing the watched groups
 
-```js
-var MEETUP_GROUPS = ['vegaustin'];
-```
+The **Manage event alerts** link under the URL box opens `?page=alerts`
+(`src/Alerts.html`), where groups are added and removed without touching code.
+A group can be added by its meetup.com link or its slug; it is only saved once
+Meetup serves its event feed, so a typo can't sit in the list looking watched.
+
+- `vegaustin` (`MEETUP_PRIMARY_GROUP`) is always watched and can't be removed
+  there. It is also the only group whose events get the Tockify
+  `Austin-Vegan-Association` tag — that check lives in `TockifyUtil.gs` and is
+  deliberately independent of this list.
+- Every other group lives in the `MEETUP_EXTRA_GROUPS` script property (a JSON
+  array). Until the page first saves it, `MEETUP_DEFAULT_EXTRA_GROUPS` in
+  `src/MeetupService.gs` is used.
+
+**A newly added group never floods the inbox.** On the first hourly run that
+fetches it, its current upcoming events are recorded as already announced, and
+only events published after that are emailed. Groups that have had that
+first pass are kept in `MEETUP_BASELINED_GROUPS`; removing a group drops it from
+there too, so re-adding it later takes a fresh baseline instead of emailing
+everything it published in the meantime.
 
 Events come from Meetup's public iCal feed, `meetup.com/<slug>/events/ical/`,
 which needs no auth and no API key. That is why this doesn't scrape the group
@@ -597,7 +611,7 @@ Pure logic runs under Node without touching Google at all:
 
 ```bash
 node tests/run.js FacebookService.gs Extraction.gs RecurrenceService.gs Utilities.gs   # 27 tests
-node tests/run.js MeetupService.gs                                                     # 13 tests
+node tests/run.js MeetupService.gs                                                     # 15 tests
 node tests/run.js TockifyUtil.gs                                                       # 1 test
 node tests/calendar.test.js                                                            # 5 tests
 node tests/index.test.js                                                               # 6 tests

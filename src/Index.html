@@ -238,6 +238,8 @@
       font-size: .95rem; background: var(--blue-soft); color: var(--blue); margin-top: 4px;
     }
 
+    .subtle-link { display: block; text-align: center; font-size: .9rem; color: var(--ink-soft); margin: -4px 0 14px; padding: 8px; }
+
     #result-title { font-size: 1.15rem; font-weight: 600; margin: 10px 0 4px; }
     #img-url-text { margin-top: 8px; font-size: .85rem; color: var(--ink-soft); }
 
@@ -273,6 +275,9 @@
       <button class="btn-primary" id="extract-btn" onclick="extractEvent()">Extract Event Info</button>
     </div>
   </div>
+  <!-- target=_top: the page runs in Apps Script's iframe, and a plain link
+       would load the alerts page inside it. -->
+  <a id="alerts-link" class="subtle-link" href="<?= webAppUrl ?>?page=alerts" target="_top">Manage event alerts</a>
 
   <!-- Step 1b: Paste content (shown when page is behind a login wall) -->
   <div id="paste-section" style="display:none">
@@ -437,6 +442,7 @@
         '<strong>&#9888; Could not read that page automatically</strong>' +
         message + link;
       hide('url-section');
+      hide('alerts-link');
       show('paste-section');
       document.getElementById('paste-input').focus();
     }
@@ -783,6 +789,7 @@
       }
 
       hide('url-section');
+      hide('alerts-link');
       show('confirm-section');
     }
 
@@ -847,6 +854,7 @@
 
     function showResult(result) {
       hide('url-section');
+      hide('alerts-link');
       hide('confirm-section');
       show('result-section');
 
@@ -1018,6 +1026,7 @@
       hide('confirm-section');
       hide('result-section');
       show('url-section');
+      show('alerts-link');
     }
 
     // Arriving from the "new Meetup event" mail, the box already holds the URL

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Event Alerts</title>
+  <style>
+    /* A trimmed copy of Index.html's look, so the two pages read as one app. */
+    :root {
+      --blue: #1a73e8; --blue-dark: #174ea6; --blue-soft: #e8f0fe;
+      --red: #c5221f; --ink: #202124; --ink-soft: #5f6368;
+      --line: #dadce0; --bg: #f1f3f4; --card: #ffffff;
+      --radius: 10px; --tap: 48px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { font-size: 16px; -webkit-text-size-adjust: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg); color: var(--ink); line-height: 1.5;
+      padding: 12px 12px 16px; max-width: 720px; margin: 0 auto;
+    }
+    h1 { font-size: 1.35rem; font-weight: 600; margin-bottom: 12px; color: var(--blue); }
+    .card {
+      background: var(--card); border-radius: var(--radius); padding: 16px;
+      box-shadow: 0 1px 2px rgba(60,64,67,.3), 0 1px 3px 1px rgba(60,64,67,.15);
+      margin-bottom: 14px;
+    }
+    .card-title {
+      font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+      color: var(--ink-soft); margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line);
+    }
+    .intro { font-size: .95rem; color: var(--ink-soft); margin-bottom: 14px; }
+    label { display: block; font-size: .95rem; font-weight: 600; margin-bottom: 6px; color: var(--ink-soft); }
+    /* 16px keeps mobile browsers from zooming when the field takes focus. */
+    input {
+      width: 100%; min-height: var(--tap); border: 1px solid var(--line); border-radius: 8px;
+      padding: 12px; font-size: 1rem; font-family: inherit; color: var(--ink); background: #fff;
+    }
+    input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-soft); }
+    button {
+      min-height: var(--tap); padding: 12px 16px; border: none; border-radius: 8px;
+      font-size: 1rem; font-weight: 600; font-family: inherit; cursor: pointer;
+    }
+    .btn-primary { background: var(--blue); color: #fff; width: 100%; margin-top: 10px; }
+    .btn-primary:disabled { background: #bdc1c6; cursor: not-allowed; }
+
+    .group-list { list-style: none; }
+    .group-list li {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 0; border-bottom: 1px solid var(--line);
+    }
+    .group-list li:last-child { border-bottom: none; }
+    .group-list .name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+    .group-list .name a { color: var(--ink); text-decoration: none; }
+    .group-list .name a:hover { text-decoration: underline; }
+    .group-list .note { display: block; font-size: .82rem; color: var(--ink-soft); }
+    .group-list .rm {
+      flex: 0 0 auto; background: transparent; color: var(--red);
+      border: 1px solid var(--line); padding: 8px 12px; min-height: 40px; font-size: .9rem;
+    }
+    .group-list .rm:disabled { color: #bdc1c6; cursor: not-allowed; }
+    .group-list .rm.confirm { background: var(--red); color: #fff; border-color: var(--red); }
+    .empty { color: var(--ink-soft); font-size: .95rem; padding: 10px 0; }
+
+    .status { padding: 12px 14px; border-radius: 8px; margin-top: 12px; font-size: .95rem; }
+    .status.info { background: var(--blue-soft); color: var(--blue-dark); }
+    .status.error { background: #fce8e6; color: var(--red); }
+    .status.success { background: #e6f4ea; color: #137333; }
+
+    .back { display: inline-block; margin-bottom: 12px; color: var(--blue); text-decoration: none; font-size: .95rem; padding: 6px 0; }
+
+    @media (min-width: 700px) {
+      body { padding: 24px 24px 32px; }
+      h1 { font-size: 1.6rem; margin-bottom: 16px; }
+      .card { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="back" href="<?= webAppUrl ?>" target="_top">&larr; Back to Event Automation</a>
+  <h1>Event Alerts</h1>
+
+  <div class="card">
+    <div class="card-title">Watched Meetup groups</div>
+    <p class="intro">
+      Every hour, each group below is checked for newly published events. When one
+      isn't on the calendar yet, an email goes out with a link that opens Event
+      Automation with the event already filled in.
+    </p>
+    <ul id="group-list" class="group-list">
+      <li><span class="name">Loading&hellip;</span></li>
+    </ul>
+    <div id="list-status"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Add a group</div>
+    <label for="slug-input">Meetup group link or name</label>
+    <input type="text" id="slug-input" placeholder="https://www.meetup.com/your-group/"
+           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+           onkeydown="if (event.key === 'Enter') addGroup()">
+    <button class="btn-primary" id="add-btn" onclick="addGroup()">Add Group</button>
+    <div id="add-status"></div>
+  </div>
+
+  <script>
+    var primary = '';
+    var groups = [];
+    var pendingRemove = null;
+
+    function setStatus(id, type, msg) {
+      var el = document.getElementById(id);
+      el.className = type ? 'status ' + type : '';
+      el.textContent = msg || '';
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+
+    function groupRow(slug, isPrimary) {
+      var safe = escapeHtml(slug);
+      var link = '<a href="https://www.meetup.com/' + safe + '/" target="_blank" rel="noopener">' + safe + '</a>';
+      var note = isPrimary ? '<span class="note">Austin Vegan Association &mdash; always watched, and tagged in Tockify</span>' : '';
+      var btn = isPrimary
+        ? ''
+        : '<button class="rm' + (pendingRemove === slug ? ' confirm' : '') + '" data-slug="' + safe + '"' +
+          ' onclick="removeGroup(this.getAttribute(\'data-slug\'))">' +
+          (pendingRemove === slug ? 'Confirm remove' : 'Remove') + '</button>';
+      return '<li><span class="name">' + link + note + '</span>' + btn + '</li>';
+    }
+
+    function render() {
+      var html = groupRow(primary, true);
+      for (var i = 0; i < groups.length; i++) html += groupRow(groups[i], false);
+      document.getElementById('group-list').innerHTML = html;
+    }
+
+    function apply(result) {
+      primary = result.primary;
+      groups = result.groups;
+      render();
+    }
+
+    function onFailure(statusId) {
+      return function (err) { setStatus(statusId, 'error', 'Something went wrong: ' + err.message); };
+    }
+
+    function load() {
+      google.script.run
+        .withSuccessHandler(apply)
+        .withFailureHandler(onFailure('list-status'))
+        .getMeetupAlertGroups();
+    }
+
+    function addGroup() {
+      var input = document.getElementById('slug-input');
+      var value = input.value.trim();
+      if (!value) { setStatus('add-status', 'error', 'Paste a Meetup group link first.'); return; }
+
+      var btn = document.getElementById('add-btn');
+      btn.disabled = true;
+      setStatus('add-status', 'info', 'Checking the group on Meetup…');
+      google.script.run
+        .withSuccessHandler(function (result) {
+          btn.disabled = false;
+          if (result.error) { setStatus('add-status', 'error', result.error); return; }
+          input.value = '';
+          apply(result);
+          setStatus('add-status', 'success',
+            'Now watching ' + result.added + '. Events it already has won’t be emailed — only ones published from now on.');
+        })
+        .withFailureHandler(function (err) { btn.disabled = false; onFailure('add-status')(err); })
+        .addMeetupAlertGroup(value);
+    }
+
+    // Two taps: the first arms the button, the second removes. Avoids a
+    // confirm() dialog, which a sandboxed iframe may block.
+    function removeGroup(slug) {
+      if (pendingRemove !== slug) {
+        pendingRemove = slug;
+        render();
+        return;
+      }
+      pendingRemove = null;
+      setStatus('list-status', 'info', 'Removing ' + slug + '…');
+      google.script.run
+        .withSuccessHandler(function (result) {
+          if (result.error) { setStatus('list-status', 'error', result.error); return; }
+          apply(result);
+          setStatus('list-status', 'success', 'Stopped watching ' + slug + '.');
+        })
+        .withFailureHandler(onFailure('list-status'))
+        .removeMeetupAlertGroup(slug);
+    }
+
+    load();
+  </script>
+</body>
+</html>
