@@ -62,6 +62,20 @@
     .group-list .rm.confirm { background: var(--red); color: #fff; border-color: var(--red); }
     .empty { color: var(--ink-soft); font-size: .95rem; padding: 10px 0; }
 
+    /* Platform tags. One class per platform the page knows, monitored or not,
+       so adding a monitor needs no CSS. */
+    .tag {
+      display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .03em;
+      border-radius: 4px; padding: 2px 6px; margin-right: 6px; vertical-align: 1px; white-space: nowrap;
+      background: var(--bg); color: var(--ink-soft); border: 1px solid var(--line);
+    }
+    .tag.meetup { background: #fdecef; color: #c7254e; border-color: #f6c2cf; }
+    .tag.instagram { background: #f8ebfa; color: #8a2b9e; border-color: #e7c4ee; }
+    .tag.facebook { background: #e7effd; color: #1b4fb5; border-color: #c3d4f6; }
+    .tag.soon { opacity: .75; }
+    .platforms { margin-top: 10px; font-size: .85rem; color: var(--ink-soft); }
+    .platforms .tag { margin: 4px 6px 0 0; }
+
     .status { padding: 12px 14px; border-radius: 8px; margin-top: 12px; font-size: .95rem; }
     .status.info { background: var(--blue-soft); color: var(--blue-dark); }
     .status.error { background: #fce8e6; color: var(--red); }
@@ -81,10 +95,10 @@
   <h1>Event Alerts</h1>
 
   <div class="card">
-    <div class="card-title">Watched Meetup groups</div>
+    <div class="card-title">Watched groups</div>
     <p class="intro">
       Every hour, each group below is checked for newly published events. When one
-      isn't on the calendar yet, an email goes out with a link that opens Event
+      isn&rsquo;t on the calendar yet, an email goes out with a link that opens Event
       Automation with the event already filled in.
     </p>
     <ul id="group-list" class="group-list">
@@ -95,17 +109,17 @@
 
   <div class="card">
     <div class="card-title">Add a group</div>
-    <label for="slug-input">Meetup group link or name</label>
-    <input type="text" id="slug-input" placeholder="https://www.meetup.com/your-group/"
+    <label for="slug-input">Link to the group&rsquo;s page</label>
+    <input type="url" id="slug-input" placeholder="https://www.meetup.com/your-group/" inputmode="url"
            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
            onkeydown="if (event.key === 'Enter') addGroup()">
     <button class="btn-primary" id="add-btn" onclick="addGroup()">Add Group</button>
     <div id="add-status"></div>
+    <div id="platforms" class="platforms"></div>
   </div>
 
   <script>
-    var primary = '';
-    var groups = [];
+    var model = { groups: [], platforms: [] };
     var pendingRemove = null;
 
     function setStatus(id, type, msg) {
@@ -120,28 +134,38 @@
       });
     }
 
-    function groupRow(slug, isPrimary) {
-      var safe = escapeHtml(slug);
-      var link = '<a href="https://www.meetup.com/' + safe + '/" target="_blank" rel="noopener">' + safe + '</a>';
-      var note = isPrimary ? '<span class="note">Austin Vegan Association &mdash; always watched, and tagged in Tockify</span>' : '';
-      var btn = isPrimary
+    function tag(platform, label, soon) {
+      return '<span class="tag ' + escapeHtml(platform) + (soon ? ' soon' : '') + '">' +
+        escapeHtml(label) + (soon ? ' &middot; coming soon' : '') + '</span>';
+    }
+
+    function groupRow(g) {
+      var link = '<a href="' + escapeHtml(g.url) + '" target="_blank" rel="noopener">' + escapeHtml(g.name) + '</a>';
+      var note = '<span class="note">' + tag(g.platform, g.platformLabel, false) +
+        (g.fixed ? 'Always watched, and tagged in Tockify' : '') + '</span>';
+      var armed = pendingRemove === g.key;
+      var btn = g.fixed
         ? ''
-        : '<button class="rm' + (pendingRemove === slug ? ' confirm' : '') + '" data-slug="' + safe + '"' +
-          ' onclick="removeGroup(this.getAttribute(\'data-slug\'))">' +
-          (pendingRemove === slug ? 'Confirm remove' : 'Remove') + '</button>';
+        : '<button class="rm' + (armed ? ' confirm' : '') + '" data-key="' + escapeHtml(g.key) + '"' +
+          ' onclick="removeGroup(this.getAttribute(\'data-key\'))">' +
+          (armed ? 'Confirm remove' : 'Remove') + '</button>';
       return '<li><span class="name">' + link + note + '</span>' + btn + '</li>';
     }
 
     function render() {
-      var html = groupRow(primary, true);
-      for (var i = 0; i < groups.length; i++) html += groupRow(groups[i], false);
-      document.getElementById('group-list').innerHTML = html;
+      document.getElementById('group-list').innerHTML = model.groups.map(groupRow).join('');
+      document.getElementById('platforms').innerHTML = 'Supported: ' +
+        model.platforms.map(function (p) { return tag(p.key, p.label, !p.monitored); }).join('');
     }
 
     function apply(result) {
-      primary = result.primary;
-      groups = result.groups;
+      model = result;
       render();
+    }
+
+    function nameOf(key) {
+      for (var i = 0; i < model.groups.length; i++) if (model.groups[i].key === key) return model.groups[i].name;
+      return key;
     }
 
     function onFailure(statusId) {
@@ -152,17 +176,17 @@
       google.script.run
         .withSuccessHandler(apply)
         .withFailureHandler(onFailure('list-status'))
-        .getMeetupAlertGroups();
+        .getWatchedGroups();
     }
 
     function addGroup() {
       var input = document.getElementById('slug-input');
       var value = input.value.trim();
-      if (!value) { setStatus('add-status', 'error', 'Paste a Meetup group link first.'); return; }
+      if (!value) { setStatus('add-status', 'error', 'Paste a link to the group first.'); return; }
 
       var btn = document.getElementById('add-btn');
       btn.disabled = true;
-      setStatus('add-status', 'info', 'Checking the group on Meetup…');
+      setStatus('add-status', 'info', 'Checking the group\u2026');
       google.script.run
         .withSuccessHandler(function (result) {
           btn.disabled = false;
@@ -170,30 +194,32 @@
           input.value = '';
           apply(result);
           setStatus('add-status', 'success',
-            'Now watching ' + result.added + '. Events it already has won’t be emailed — only ones published from now on.');
+            'Now watching ' + result.added.name + ' on ' + result.added.platformLabel +
+            '. Events it already has won\u2019t be emailed \u2014 only ones published from now on.');
         })
         .withFailureHandler(function (err) { btn.disabled = false; onFailure('add-status')(err); })
-        .addMeetupAlertGroup(value);
+        .addWatchedGroup(value);
     }
 
     // Two taps: the first arms the button, the second removes. Avoids a
     // confirm() dialog, which a sandboxed iframe may block.
-    function removeGroup(slug) {
-      if (pendingRemove !== slug) {
-        pendingRemove = slug;
+    function removeGroup(key) {
+      if (pendingRemove !== key) {
+        pendingRemove = key;
         render();
         return;
       }
       pendingRemove = null;
-      setStatus('list-status', 'info', 'Removing ' + slug + '…');
+      var name = nameOf(key);
+      setStatus('list-status', 'info', 'Removing ' + name + '\u2026');
       google.script.run
         .withSuccessHandler(function (result) {
           if (result.error) { setStatus('list-status', 'error', result.error); return; }
           apply(result);
-          setStatus('list-status', 'success', 'Stopped watching ' + slug + '.');
+          setStatus('list-status', 'success', 'Stopped watching ' + name + '.');
         })
         .withFailureHandler(onFailure('list-status'))
-        .removeMeetupAlertGroup(slug);
+        .removeWatchedGroup(key);
     }
 
     load();
