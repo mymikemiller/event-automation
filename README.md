@@ -491,16 +491,32 @@ the calendar.
 
 The **Manage event alerts** link under the URL box opens `?page=alerts`
 (`src/Alerts.html`), where groups are added and removed without touching code.
-A group can be added by its meetup.com link or its slug; it is only saved once
-Meetup serves its event feed, so a typo can't sit in the list looking watched.
+The page lists each group by its own name (Meetup's feed title), tagged with its
+platform; the name links to the group.
+
+The list is platform-neutral (`src/WatchList.gs`). People paste a link to the
+group's page, and `WATCH_PLATFORMS` decides which platform it is on:
+
+| Platform  | Recognised | Monitored | Stored id example |
+|-----------|------------|-----------|-------------------|
+| Meetup    | yes        | yes       | `austin-vegans-v2` |
+| Instagram | yes        | not yet   | `atxveg` |
+| Facebook  | yes        | not yet   | `groups/austinvegans`, a page name, or `profile.php?id=…` |
+
+A link on a platform that isn't monitored yet is refused with a "coming soon"
+message rather than saved, and links to other sites are refused outright. A
+Meetup group is only saved once Meetup serves its event feed, so a typo can't
+sit in the list looking watched. To switch on a new platform: write its monitor,
+add its branch to `watchVerify_` (and `watchForget_` if it keeps per-group
+state), and set `monitored: true`. The page needs no change.
 
 - `vegaustin` (`MEETUP_PRIMARY_GROUP`) is always watched and can't be removed
   there. It is also the only group whose events get the Tockify
   `Austin-Vegan-Association` tag — that check lives in `TockifyUtil.gs` and is
   deliberately independent of this list.
-- Every other group lives in the `MEETUP_EXTRA_GROUPS` script property (a JSON
-  array). Until the page first saves it, `MEETUP_DEFAULT_EXTRA_GROUPS` in
-  `src/MeetupService.gs` is used.
+- Every other group lives in the `WATCHED_GROUPS` script property, a JSON array
+  of `{platform, id, name}`. Until the page first saves it, the older
+  `MEETUP_EXTRA_GROUPS` list is read if present, else `WATCH_DEFAULT_GROUPS`.
 
 **A newly added group never floods the inbox.** On the first hourly run that
 fetches it, its current upcoming events are recorded as already announced, and
@@ -571,7 +587,9 @@ at most once a day.
 ## Deploy
 
 The web app entry point is declared in `src/appsscript.json` (the `webapp`
-block: execute as the deploying user, access restricted to the owner). The
+block: execute as the deploying user, access open to anyone signed in with an
+atxveg.org Google account, so board members can use it — everything they do
+runs as the owner's account). The
 stable `/exec` URL is tied to a fixed **deployment ID** — to keep that URL (and
 any bookmarks) stable, always **redeploy that same
 deployment** rather than creating a new one.
@@ -590,9 +608,9 @@ https://script.google.com/a/macros/atxveg.org/s/AKfycbx_zs0uCLGSxxB3btHhF3ehvdM_
 ```
 
 > The `/a/macros/atxveg.org/` segment forces the correct Google account
-> (`mike.miller@atxveg.org`, the owner). With `access: MYSELF`, opening the plain
-> `/macros/` URL while signed into another account returns a misleading
-> "file does not exist" error.
+> (an atxveg.org one). With `access: DOMAIN`, opening the plain `/macros/` URL
+> while signed into a non-atxveg.org account returns a misleading "file does not
+> exist" error.
 
 > ⚠️ Do **not** run `clasp deploy` — it mints a *new* deployment ID and breaks
 > the bookmarked URL. For quick testing without versioning, `clasp push` updates
@@ -611,7 +629,7 @@ Pure logic runs under Node without touching Google at all:
 
 ```bash
 node tests/run.js FacebookService.gs Extraction.gs RecurrenceService.gs Utilities.gs   # 27 tests
-node tests/run.js MeetupService.gs                                                     # 15 tests
+node tests/run.js MeetupService.gs MeetupJob.gs WatchList.gs                          # 17 tests
 node tests/run.js TockifyUtil.gs                                                       # 1 test
 node tests/calendar.test.js                                                            # 5 tests
 node tests/index.test.js                                                               # 6 tests

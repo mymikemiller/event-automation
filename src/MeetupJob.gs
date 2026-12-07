@@ -284,29 +284,20 @@ function installMeetupTrigger() {
 }
 
 // ---------------------------------------------------------------------------
-// Watched-group list, backed by script properties.
+// Baselines: which groups have had their existing events recorded silently.
 // ---------------------------------------------------------------------------
 
 /**
- * Every group the hourly job checks: the primary group first, then the list
- * managed on the alerts page.
+ * Every Meetup group the hourly job checks: the primary group first, then the
+ * Meetup entries of the watch list (WatchList.gs).
  * @returns {Array<string>}
  */
 function meetupWatchedGroups_() {
-  return [MEETUP_PRIMARY_GROUP].concat(meetupExtraGroupsLoad_());
-}
-
-/** @returns {Array<string>} */
-function meetupExtraGroupsLoad_() {
-  return meetupParseExtraGroups_(
-    PropertiesService.getScriptProperties().getProperty(MEETUP_EXTRA_GROUPS_KEY)
-  );
-}
-
-/** @param {Array<string>} list */
-function meetupExtraGroupsSave_(list) {
-  PropertiesService.getScriptProperties()
-    .setProperty(MEETUP_EXTRA_GROUPS_KEY, JSON.stringify(meetupCleanExtraGroups_(list)));
+  var slugs = [MEETUP_PRIMARY_GROUP];
+  watchLoadGroups_().forEach(function (g) {
+    if (g.platform === 'meetup' && slugs.indexOf(g.id) === -1) slugs.push(g.id);
+  });
+  return slugs;
 }
 
 /**
@@ -339,69 +330,4 @@ function meetupBaselinedAdd_(slugs) {
 function meetupBaselinedRemove_(slug) {
   var list = meetupBaselinedLoad_().filter(function (s) { return s !== slug; });
   PropertiesService.getScriptProperties().setProperty(MEETUP_BASELINED_KEY, JSON.stringify(list));
-}
-
-// ---------------------------------------------------------------------------
-// Called by the alerts page (Alerts.html) through google.script.run.
-// ---------------------------------------------------------------------------
-
-/**
- * @returns {{primary: string, groups: Array<string>}}
- */
-function getMeetupAlertGroups() {
-  return { primary: MEETUP_PRIMARY_GROUP, groups: meetupExtraGroupsLoad_() };
-}
-
-/**
- * Adds a group after confirming Meetup serves its event feed — a typo would
- * otherwise sit in the list looking watched while the job emails a daily error.
- * @param {string} input - slug or any meetup.com URL in the group
- * @returns {{primary: string, groups: Array<string>, added: string}|{error: string}}
- */
-function addMeetupAlertGroup(input) {
-  var slug = meetupNormalizeSlug_(input);
-  if (!slug) {
-    return { error: 'That doesn’t look like a Meetup group. Paste the group’s meetup.com link or its name from the link, e.g. austin-vegans-v2.' };
-  }
-  if (slug === MEETUP_PRIMARY_GROUP) return { error: slug + ' is always watched.' };
-
-  var feed = meetupFetchGroupEvents_(slug);
-  if (feed.error) {
-    return { error: 'Couldn’t read events for meetup.com/' + slug + ' — check the spelling. (' + feed.error + ')' };
-  }
-
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var groups = meetupExtraGroupsLoad_();
-    if (groups.indexOf(slug) !== -1) return { error: slug + ' is already watched.' };
-    groups.push(slug);
-    meetupExtraGroupsSave_(groups);
-    // Forget any earlier baseline so the next run takes a fresh one, rather
-    // than emailing everything published while the group was off the list.
-    meetupBaselinedRemove_(slug);
-    return { primary: MEETUP_PRIMARY_GROUP, groups: groups, added: slug };
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-/**
- * @param {string} slug
- * @returns {{primary: string, groups: Array<string>}|{error: string}}
- */
-function removeMeetupAlertGroup(slug) {
-  slug = meetupNormalizeSlug_(slug);
-  if (slug === MEETUP_PRIMARY_GROUP) return { error: slug + ' can’t be removed.' };
-
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var groups = meetupExtraGroupsLoad_().filter(function (g) { return g !== slug; });
-    meetupExtraGroupsSave_(groups);
-    meetupBaselinedRemove_(slug);
-    return { primary: MEETUP_PRIMARY_GROUP, groups: groups };
-  } finally {
-    lock.releaseLock();
-  }
 }
